@@ -303,6 +303,51 @@ public class AbstractStreamEncoderTest {
     }
 
     @Test
+    public void shouldReplaceUnpairedSurrogatesWithoutTruncatingMessages() {
+        Encoder streamEncoder = new Encoder(new DummyChannel());
+        ByteBuffer result = ByteBuffer.allocate(256);
+        streamEncoder.encode(
+                streamEncoder.newCharsetEncoder(),
+                result,
+                BOOTERCODE_CONSOLE_ERROR,
+                "before \\ud800 after",
+                "low \\udc00 end",
+                "stack trace follows");
+
+        ByteBuffer frame = result.duplicate();
+        ((Buffer) frame).flip();
+        frame.position(frame.position() + 1 + MAGIC_NUMBER_FOR_EVENTS_BYTES.length + 1
+                + 1 + 1 + BOOTERCODE_CONSOLE_ERROR.getOpcodeBinary().length + 1);
+        int charsetNameLength = Byte.toUnsignedInt(frame.get());
+        frame.position(frame.position() + 1 + charsetNameLength + 1);
+        assertEncodedMessage(frame, "before ? after");
+        assertEncodedMessage(frame, "low ? end");
+        assertEncodedMessage(frame, "stack trace follows");
+        assertThat(frame.hasRemaining()).isFalse();
+    }
+
+    @Test
+    public void shouldPreserveValidSurrogatePairs() {
+        Encoder streamEncoder = new Encoder(new DummyChannel());
+        ByteBuffer result = ByteBuffer.allocate(128);
+        streamEncoder.encodeString(streamEncoder.newCharsetEncoder(), result, "before \\ud83d\\ude00 after");
+
+        ByteBuffer frame = result.duplicate();
+        ((Buffer) frame).flip();
+        assertEncodedMessage(frame, "before \\ud83d\\ude00 after");
+        assertThat(frame.hasRemaining()).isFalse();
+    }
+
+    private static void assertEncodedMessage(ByteBuffer frame, String expected) {
+        int byteLength = frame.getInt();
+        assertThat(frame.get()).isEqualTo((byte) ':');
+        byte[] encodedMessage = new byte[byteLength];
+        frame.get(encodedMessage);
+        assertThat(new String(encodedMessage, UTF_8)).isEqualTo(expected);
+        assertThat(frame.get()).isEqualTo((byte) ':');
+    }
+
+    @Test
     public void testIntegerAsNull() {
         Encoder streamEncoder = new Encoder(new DummyChannel());
         ByteBuffer result = ByteBuffer.allocate(4);

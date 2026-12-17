@@ -26,6 +26,8 @@ import java.nio.ByteBuffer;
 import java.nio.channels.WritableByteChannel;
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetEncoder;
+import java.nio.charset.CoderResult;
+import java.nio.charset.CodingErrorAction;
 
 import org.apache.maven.surefire.api.report.RunMode;
 import org.apache.maven.surefire.api.util.internal.WritableBufferedByteChannel;
@@ -116,7 +118,22 @@ public abstract class AbstractStreamEncoder<E extends Enum<E>> {
         result.put(INT_BINARY).put((byte) ':');
 
         int msgStart = ((Buffer) result).position();
-        encoder.encode(wrap(nonNullString), result, true);
+        encoder.reset();
+        encoder.onMalformedInput(CodingErrorAction.REPLACE);
+        encoder.onUnmappableCharacter(CodingErrorAction.REPLACE);
+
+        CoderResult encodingResult = encoder.encode(wrap(nonNullString), result, true);
+        if (encodingResult.isError()) {
+            throw new IllegalStateException("Cannot encode stream message: " + encodingResult);
+        }
+        if (encodingResult.isOverflow()) {
+            throw new IllegalStateException("Insufficient buffer for stream message");
+        }
+
+        CoderResult flushResult = encoder.flush(result);
+        if (!flushResult.isUnderflow()) {
+            throw new IllegalStateException("Cannot flush encoded stream message: " + flushResult);
+        }
         int msgEnd = ((Buffer) result).position();
         int encodedMsgSize = msgEnd - msgStart;
         result.putInt(counterPosition, encodedMsgSize);
